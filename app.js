@@ -1,174 +1,79 @@
 
 const express = require('express');
-const mongoose = require('mongoose');
 const session = require('express-session');
-const passport = require('passport');
-const bcrypt = require('bcrypt');
-const User = require('./models/User');
-const Student = require('./models/Student');
-const authorize = require('./middleware/authorize');
 
 const app = express();
 
-mongoose.connect('mongodb://127.0.0.1:27017/CollegeDB')
-    .then(() => console.log('MongoDB Connected'))
-    .catch(err => console.log(err));
-
-app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 app.use(session({
-    secret: process.env.SESSION_SECRET || 'collegeSecret123',
+    secret: 'mySecretKey',
     resave: false,
     saveUninitialized: false,
     cookie: {
-        httpOnly: true,
-        sameSite: 'lax'
+        maxAge: 60000,
+        httpOnly: true
     }
 }));
 
-require('./config/passport')(passport);
-
-app.use(passport.initialize());
-app.use(passport.session());
-
-app.post('/register', async (req, res) => {
-    try {
-        const { username, password } = req.body;
-
-        if (!username || !password) {
-            return res.status(400).json({
-                message: 'Username and password are required'
-            });
-        }
-
-        const existingUser = await User.findOne({ username });
-
-        if (existingUser) {
-            return res.status(409).json({
-                message: 'Username already exists'
-            });
-        }
-
-        const hashedPassword = await bcrypt.hash(password, 10);
-
-        const user = new User({
-            username,
-            password: hashedPassword,
-            role: 'user'
-        });
-
-        await user.save();
-
-        res.status(201).json({
-            message: 'User registered successfully'
-        });
-
-    } catch (err) {
-        res.status(400).json({
-            message: 'Registration failed'
-        });
-    }
-});
-
-app.post('/login', passport.authenticate('local'), (req, res) => {
-    res.json({
-        message: 'Login successful',
-        username: req.user.username,
-        role: req.user.role
-    });
-});
-
 app.get('/', (req, res) => {
-    res.send('Welcome to College Management System');
+    res.send(`
+        <h2>User Login</h2>
+        <form method="POST" action="/login">
+            Username: <input type="text" name="username" required>
+            <br><br>
+            Password: <input type="password" name="password" required>
+            <br><br>
+            <button type="submit">Login</button>
+        </form>
+    `);
 });
 
-app.get('/admin', authorize('admin'), (req, res) => {
-    res.json({
-        message: 'Welcome Admin. You can manage student records.'
-    });
-});
+app.post('/login', (req, res) => {
+    const { username, password } = req.body;
 
-app.post('/students', authorize('admin'), async (req, res) => {
-    try {
-        const { usn, name, branch, semester } = req.body;
-
-        const student = new Student({
-            usn,
-            name,
-            branch,
-            semester
-        });
-
-        await student.save();
-
-        res.status(201).json({
-            message: 'Student added successfully',
-            student
-        });
-
-    } catch (err) {
-        res.status(400).json({
-            message: 'Student insertion failed'
-        });
-    }
-});
-
-app.get('/students', authorize('admin', 'user'), async (req, res) => {
-    try {
-        const students = await Student.find();
-
-        res.json({
-            message: 'Student records retrieved successfully',
-            students
-        });
-
-    } catch (err) {
-        res.status(500).json({
-            message: 'Error retrieving student records'
-        });
-    }
-});
-
-app.delete('/students/:id', authorize('admin'), async (req, res) => {
-    try {
-        const student = await Student.findByIdAndDelete(req.params.id);
-
-        if (!student) {
-            return res.status(404).json({
-                message: 'Student not found'
-            });
-        }
-
-        res.json({
-            message: 'Student record deleted successfully',
-            deletedStudent: student
-        });
-
-    } catch (err) {
-        res.status(500).json({
-            message: 'Error deleting student record'
-        });
-    }
-});
-
-app.post('/logout', (req, res, next) => {
-    req.logout(err => {
-        if (err) {
-            return next(err);
-        }
-
-        req.session.destroy(err => {
+    if (username === 'admin' && password === '1234') {
+        req.session.regenerate((err) => {
             if (err) {
-                return next(err);
+                return res.send('Session error');
             }
 
-            res.clearCookie('connect.sid');
+            req.session.username = username;
+            req.session.visits = 0;
 
-            res.json({
-                message: 'Logged out successfully'
-            });
+            res.redirect('/dashboard');
         });
+    } else {
+        res.send('Invalid username or password');
+    }
+});
+
+app.get('/dashboard', (req, res) => {
+    if (req.session.username) {
+        req.session.visits++;
+
+        res.send(`
+            <h2>Welcome ${req.session.username}</h2>
+            <p>You are successfully logged in.</p>
+            <p>Number of visits: ${req.session.visits}</p>
+            <a href="/dashboard">Refresh Dashboard</a>
+            <br><br>
+            <a href="/logout">Logout</a>
+        `);
+    } else {
+        res.send('Please login first. <a href="/">Login</a>');
+    }
+});
+
+app.get('/logout', (req, res) => {
+    req.session.destroy((err) => {
+        if (err) {
+            return res.send('Unable to logout');
+        }
+
+        res.clearCookie('connect.sid');
+
+        res.send('Logged out successfully! <a href="/">Login Again</a>');
     });
 });
 
